@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>My Shop</title>
+<style>
+  body{font-family:system-ui,sans-serif;margin:0;background:#f6f6f8;color:#222}
+  header{background:#222;color:#fff;padding:16px 24px;display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+  header h1{margin:0;font-size:20px;flex:1}
+  input{padding:8px 12px;border-radius:6px;border:1px solid #ccc;min-width:200px}
+  header input{border:0}
+  button{padding:8px 14px;border:0;border-radius:6px;background:#e8a33d;cursor:pointer}
+  main{max-width:1100px;margin:24px auto;padding:0 16px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:16px}
+  .card{background:#fff;border-radius:10px;overflow:hidden;box-shadow:0 1px 4px #0002}
+  .card img{width:100%;height:200px;object-fit:cover;background:#eee}
+  .info{padding:12px}
+  .name{font-weight:600;margin-bottom:6px}
+  .price{color:#0a7d2c;font-weight:700}
+  .stock{font-size:13px;color:#666}
+  #msg{text-align:center;color:#666;margin:24px}
+  #authBox{max-width:380px;margin:40px auto;background:#fff;padding:24px;border-radius:10px;box-shadow:0 1px 4px #0002}
+  #authBox h2{margin-top:0}
+  #authBox input{display:block;width:100%;box-sizing:border-box;margin-bottom:10px}
+  #authBox button{width:100%}
+  .link{background:none;color:#0a58ca;text-decoration:underline;padding:6px 0;width:auto!important}
+  #authErr{color:#c00;font-size:14px;margin-bottom:10px}
+  .hidden{display:none}
+</style>
+</head>
+<body>
+<header>
+  <h1>My Shop</h1>
+  <span id="hello"></span>
+  <form id="f" class="hidden"><input id="q" placeholder="Search products"> <button>Search</button></form>
+  <button id="logout" class="hidden">Logout</button>
+</header>
+
+<div id="authBox" class="hidden">
+  <h2 id="authTitle">Login</h2>
+  <div id="authErr"></div>
+  <form id="authForm">
+    <div id="nameFields" class="hidden">
+      <input id="fn" placeholder="First name">
+      <input id="ln" placeholder="Last name">
+    </div>
+    <input id="em" type="email" placeholder="Email" required>
+    <input id="pw" type="password" placeholder="Password" required>
+    <button id="authBtn">Login</button>
+  </form>
+  <button class="link" id="toggle">Account nahi hai? Sign up karo</button>
+</div>
+
+<main id="shop" class="hidden">
+  <div id="msg">Loading...</div>
+  <div class="grid" id="grid"></div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const FIELDS = `total_count items{ sku name stock_status
+  small_image{ url }
+  price_range{ minimum_price{ final_price{ value currency } } } }`;
+let token = localStorage.getItem('token');
+let signup = false;
+
+async function gql(query){
+  const h = {'Content-Type':'application/json'};
+  if(token) h['Authorization'] = 'Bearer ' + token;
+  const r = await fetch('/graphql', {method:'POST', headers:h, body:JSON.stringify({query})});
+  const j = await r.json();
+  if(j.errors) throw new Error(j.errors[0].message);
+  return j.data;
+}
+
+function setView(){
+  const logged = !!token;
+  $('authBox').classList.toggle('hidden', logged);
+  $('shop').classList.toggle('hidden', !logged);
+  $('f').classList.toggle('hidden', !logged);
+  $('logout').classList.toggle('hidden', !logged);
+  $('hello').textContent = '';
+}
+
+function logout(){
+  localStorage.removeItem('token');
+  token = null;
+  $('grid').innerHTML = '';
+  setView();
+}
+
+async function start(){
+  setView();
+  if(!token) return;
+  try{
+    const d = await gql('{ customer{ firstname lastname } }');
+    $('hello').textContent = 'Hello, ' + d.customer.firstname;
+    load('');
+  }catch(e){
+    logout();
+  }
+}
+
+async function load(text){
+  const msg = $('msg'), grid = $('grid');
+  grid.innerHTML = '';
+  msg.textContent = 'Loading...';
+  try{
+    let data;
+    if(text){
+      data = (await gql(`{ products(search:${JSON.stringify(text)}, pageSize:24){ ${FIELDS} } }`)).products;
+    }else{
+      data = (await gql(`{ products(filter:{category_id:{eq:"2"}}, pageSize:24){ ${FIELDS} } }`)).products;
+      if(!data.items.length){
+        data = (await gql(`{ products(search:"", pageSize:24){ ${FIELDS} } }`)).products;
+      }
+    }
+    if(!data.items.length){ msg.textContent = 'No products found.'; return; }
+    msg.textContent = data.total_count + ' product(s)';
+    for(const p of data.items){
+      const card = document.createElement('div'); card.className = 'card';
+      const img = document.createElement('img');
+      img.src = p.small_image && p.small_image.url ? p.small_image.url.replace(/^https?:\/\/[^\/]+/, '') : '';
+      img.alt = p.name;
+      const info = document.createElement('div'); info.className = 'info';
+      const n = document.createElement('div'); n.className='name'; n.textContent = p.name;
+      const pr = p.price_range.minimum_price.final_price;
+      const price = document.createElement('div'); price.className='price';
+      price.textContent = pr.currency + ' ' + pr.value;
+      const st = document.createElement('div'); st.className='stock';
+      st.textContent = p.stock_status === 'IN_STOCK' ? 'In stock' : 'Out of stock';
+      info.append(n, price, st);
+      card.append(img, info);
+      grid.append(card);
+    }
+  }catch(e){
+    msg.textContent = 'Error: ' + e.message;
+  }
+}
+
+$('toggle').addEventListener('click', () => {
+  signup = !signup;
+  $('authTitle').textContent = signup ? 'Sign up' : 'Login';
+  $('authBtn').textContent = signup ? 'Sign up' : 'Login';
+  $('toggle').textContent = signup ? 'Account hai? Login karo' : 'Account nahi hai? Sign up karo';
+  $('nameFields').classList.toggle('hidden', !signup);
+  $('authErr').textContent = '';
+});
+
+$('authForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  $('authErr').textContent = '';
+  const em = JSON.stringify($('em').value.trim());
+  const pw = JSON.stringify($('pw').value);
+  try{
+    if(signup){
+      const fn = JSON.stringify($('fn').value.trim() || 'Customer');
+      const ln = JSON.stringify($('ln').value.trim() || 'User');
+      await gql(`mutation{ createCustomerV2(input:{firstname:${fn}, lastname:${ln}, email:${em}, password:${pw}}){ customer{ email } } }`);
+    }
+    const d = await gql(`mutation{ generateCustomerToken(email:${em}, password:${pw}){ token } }`);
+    token = d.generateCustomerToken.token;
+    localStorage.setItem('token', token);
+    $('pw').value = '';
+    start();
+  }catch(err){
+    $('authErr').textContent = err.message;
+  }
+});
+
+$('f').addEventListener('submit', e => { e.preventDefault(); load($('q').value.trim()); });
+$('logout').addEventListener('click', logout);
+start();
+</script>
+</body>
+</html>
