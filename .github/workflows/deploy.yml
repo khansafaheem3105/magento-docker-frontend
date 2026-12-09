@@ -1,0 +1,40 @@
+name: CI-CD
+
+on:
+  push:
+    branches: [main]
+
+jobs:
+  ci:
+    runs-on: self-hosted
+    outputs:
+      tag: ${{ steps.vars.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: vars
+        run: echo "tag=${GITHUB_SHA::7}" >> $GITHUB_OUTPUT
+
+      - name: Docker Hub login
+        run: echo "${{ secrets.DOCKERHUB_TOKEN }}" | docker login -u "${{ secrets.DOCKERHUB_USERNAME }}" --password-stdin
+
+      - name: Build and push image
+        run: |
+          IMAGE=${{ secrets.DOCKERHUB_USERNAME }}/magento-frontend
+          TAG=${{ steps.vars.outputs.tag }}
+          docker build -t $IMAGE:$TAG -t $IMAGE:latest ./frontend
+          docker push $IMAGE:$TAG
+          docker push $IMAGE:latest
+
+  deploy:
+    needs: ci
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy to EC2 via SSH
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USER }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          script: |
+            sudo bash -c 'cd /root/magento && git pull origin main && TAG=${{ needs.ci.outputs.tag }} docker compose pull frontend && TAG=${{ needs.ci.outputs.tag }} docker compose up -d && docker compose ps'
