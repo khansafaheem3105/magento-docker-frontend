@@ -1,6 +1,6 @@
 services:
   nginx:
-    image: nginx:1.26
+    image: nginx:latest
     ports:
       - "80:80"
     volumes:
